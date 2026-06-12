@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments
+.venv/
+venv/
+
+# Data artifacts
+data/raw/*
+data/interim/*
+data/processed/*
+!data/raw/.gitkeep
+!data/interim/.gitkeep
+!data/processed/.gitkeep
+
+# Downloads (large archives)
+downloads/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Build / dist
+*.egg-info/
+build/
+dist/
+
+# OS/editor
+.DS_Store
+.idea/
+.vscode/

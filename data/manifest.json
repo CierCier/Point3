@@ -1,0 +1,30 @@
+{
+  "datasets": [
+    {
+      "id": "hirise_map_proj_v3",
+      "body": "mars",
+      "source": "https://doi.org/10.5281/zenodo.2538136",
+      "license": "See dataset README/license terms from source",
+      "local_root": "data/raw/hirise-map-proj-v3",
+      "images_dir": "data/raw/hirise-map-proj-v3/map-proj-v3",
+      "labels_file": "data/raw/hirise-map-proj-v3/labels-map-proj-v3.txt",
+      "landmarks_file": "data/raw/hirise-map-proj-v3/landmarks_map-proj-v3_classmap.csv",
+      "stereo_pair": {
+        "left": null,
+        "right": null
+      },
+      "metadata": "data/raw/hirise-map-proj-v3/README.txt",
+      "notes": "Map-projected HiRISE image dataset extracted from hirise-map-proj-v3.zip",
+      "stereo": {
+        "provider": "hirise_official",
+        "pair_catalog_url": "https://uahirise.org/stereo/Stereo_Pair_List.csv",
+        "pair_catalog_file": "data/external/hirise/Stereo_Pair_List.csv",
+        "left_observation_id_field": "LEFT_OBSERVATION_ID",
+        "right_observation_id_field": "RIGHT_OBSERVATION_ID",
+        "stereo_convergence_angle_field": "STEREO_CONVERGENCE_ANGLE",
+        "latitude_field": "LATITUDE",
+        "longitude_field": "LONGITUDE"
+      }
+    }
+  ]
+}

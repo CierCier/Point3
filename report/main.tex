@@ -1,0 +1,185 @@
+\documentclass[12pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx} % Times New Roman
+\usepackage[margin=1in]{geometry}
+\usepackage{setspace}
+\usepackage{graphicx}
+\usepackage{titlesec}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows, positioning, calc}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+
+\setstretch{1.5} % 1.5 Line Spacing
+
+% Code listing style
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=tb,
+    language=Python,
+    commentstyle=\color{gray},
+    keywordstyle=\color{blue},
+    stringstyle=\color{red},
+    showstringspaces=false
+}
+
+\title{\textbf{A Modular Pipeline for Planetary Terrain Analysis and Path Planning}}
+\author{Aabish Malik}
+\date{April 24, 2026}
+
+\begin{document}
+
+\maketitle
+
+\section*{Abstract}
+P3 is an offline, stage-driven research pipeline designed to transform high-resolution planetary imagery into navigable terrain products. By utilizing a modular architecture centered on a "thin" CLI control plane, the system converts raw HiRISE products into validated artifacts including disparity maps, relative depth fields, and traversability cost maps. This report details the architectural principles, algorithmic methodologies, and data flow of the P3 system, demonstrating its capability to facilitate end-to-end pathfinding experiments on Martian surface data.
+
+\section*{Problem Statement}
+Transforming raw, unrectified planetary imagery into actionable navigation maps presents significant technical challenges. HiRISE data, while detail-rich, typically arrives in complex formats with uncalibrated depth and unscaled geometries. There exists a critical gap between these raw scientific products and the requirements of autonomous pathfinding algorithms. Researchers often face "hidden state" issues in monolithic systems and struggle with the operational overhead of managing large-scale data transformations. P3 addresses these issues by formalizing the transformation process through a series of discrete, verifiable, and inspectable stages.
+
+\section*{Objectives}
+The development of P3 is guided by three primary objectives:
+\begin{itemize}
+    \item \textbf{Modular Stage-Based Transformation:} Narrow uncertainty through isolated, testable stages that validate inputs and transform them into increasingly useful representations (from raw pixels to navigation costs).
+    \item \textbf{Human-Inspectable Research Artifacts:} Ensure all dense numerical outputs are paired with visual previews (PNG) and metadata summaries (JSON), facilitating rapid debugging and validation at every module boundary.
+    \item \textbf{Rapid Baseline Iteration:} Enable immediate research on pathfinding heuristics and visualization logic using relative inverse disparity as a proxy for terrain shape, while maintaining architectural seams for future geodetically exact models.
+\end{itemize}
+
+\section*{Scientific Methodology: Stereo Pipeline}
+The stereo pipeline is the core of P3's terrain reconstruction capability. It utilizes orbital stereo pairs to estimate depth through disparity matching.
+
+\subsection*{Stereo Matching Geometry}
+The relationship between disparity $d$ and depth $Z$ is fundamentally governed by the baseline $B$ and focal length $f$: $Z = \frac{f \cdot B}{d}$. In the current "Terrain-Lite" implementation, we utilize relative inverse disparity as a proxy for shape, as camera-model rectification is a planned future enhancement.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8]
+    % Left camera
+    \draw[thick] (-3,0) -- (-1,0);
+    \node at (-2,-0.4) {Left Image Plane};
+    \draw[dashed] (-2,0) -- (0,5);
+    
+    % Right camera
+    \draw[thick] (1,0) -- (3,0);
+    \node at (2,-0.4) {Right Image Plane};
+    \draw[dashed] (2,0) -- (0,5);
+    
+    % Baseline
+    \draw[<->, thick] (-2,1) -- (2,1);
+    \node at (0,1.4) {Baseline ($B$)};
+    
+    % Object point
+    \filldraw (0,5) circle (2pt);
+    \node[above] at (0,5.2) {Point $P(X, Y, Z)$};
+    
+    % Optical centers
+    \filldraw (-2,0) circle (2pt);
+    \filldraw (2,0) circle (2pt);
+    \node[below] at (-2,-0.8) {Center $C_L$};
+    \node[below] at (2,-0.8) {Center $C_R$};
+    
+    % Depth line
+    \draw[<->, blue] (4,0) -- (4,5);
+    \node[right] at (4,2.5) {Depth ($Z$)};
+\end{tikzpicture}
+\end{center}
+
+\subsection*{Baseline SGBM Algorithm}
+P3 employs the Semi-Global Block Matching (SGBM) algorithm. The configuration is optimized for planetary surfaces which often exhibit low-contrast textures.
+
+\begin{lstlisting}[caption=SGBM Matcher Configuration in disparity.py]
+matcher = cv2.StereoSGBM_create(
+    minDisparity=0,
+    numDisparities=64,
+    blockSize=7,
+    P1=8 * 7 * 7,
+    P2=32 * 7 * 7,
+    uniquenessRatio=10,
+    speckleWindowSize=100,
+    speckleRange=2,
+    disp12MaxDiff=1,
+)
+\end{lstlisting}
+
+\section*{Terrain-Lite and Slope Derivatives}
+Once disparity is computed, it is transformed into a navigation-ready cost map.
+
+\subsection*{Algorithm: Slope Estimation}
+Slope is estimated using the physical pixel size $p$ and the depth gradient:
+\begin{lstlisting}[caption=Slope and Cost Calculation in lite.py]
+# Physical gradient calculation
+grad_y, grad_x = np.gradient(depth, pixel_size)
+slope = np.sqrt((grad_x**2) + (grad_y**2)).astype(np.float32)
+slope[~valid_mask] = 0.0
+
+# Normalized cost mapping
+valid_slopes = slope[valid_mask]
+smin, smax = np.min(valid_slopes), np.max(valid_slopes)
+cost[valid_mask] = (slope[valid_mask] - smin) / max(smax - smin, 1e-6)
+\end{lstlisting}
+
+\section*{Path Planning with Bridge Heuristics}
+The A* planner includes a unique "bridge-aware" model to handle sparse orbital data coverage.
+
+\subsection*{Pseudocode: Bridge Penalty Model}
+To cross small gaps in data, the planner computes an Euclidean Distance Transform (EDT) and applies a penalty $P$ based on the gap distance $d_g$:
+\begin{lstlisting}
+def cell_cost(point, cost, valid, gap_distance, bridge_limit, bridge_weight):
+    base = cost[point]
+    if valid[point]:
+        return base
+    
+    # Quadratic penalty for gap incursion
+    ratio = gap_distance[point] / bridge_limit
+    return base + bridge_weight * (0.5 + ratio * ratio)
+\end{lstlisting}
+
+\newpage
+\section*{Output Snippets}
+\sloppy
+The P3 pipeline produces high-quality, inspectable artifacts. Below are representative snippets of the terrain analysis and path planning outputs for an official HiRISE stereo pair (\texttt{ESP\_076151\_0900} / \texttt{ESP\_076493\_0900}).
+
+\begin{figure}[ht!]
+    \centering
+    \includegraphics[width=0.9\textwidth,height=0.28\textheight,keepaspectratio,angle=90]{images/depth.png}
+    \caption{Figure 1: Relative Depth Field (Rotated)}
+    \vspace{0.5cm}
+    \includegraphics[width=0.9\textwidth,height=0.28\textheight,keepaspectratio,angle=90]{images/cost.png}
+    \caption{Figure 2: Traversability Cost Map (Rotated)}
+    \vspace{0.5cm}
+    \includegraphics[width=0.9\textwidth,height=0.28\textheight,keepaspectratio,angle=90]{images/path.png}
+    \caption{Figure 3: A* Planned Path (Rotated)}
+\end{figure}
+
+\newpage
+\section*{Conclusion}
+P3 provides a robust, modular baseline for planetary surface exploration and navigation research. By prioritizing human inspectability and stage-based validation, the pipeline successfully bridges the gap between raw orbital imagery and interactive pathfinding analysis. While the current implementation utilizes relative heuristics and baseline matchers, the architectural principles of artifact-centric design and loose coupling ensure that the system is ready for future integration of metric depth models and autonomous agent simulations.
+
+\newpage
+\section*{Appendix: Artifact Previews}
+The following figures provide a side-by-side comparison of the primary terrain products for comparison of feature alignment.
+
+\begin{figure}[ht]
+    \centering
+    \begin{minipage}{0.3\textwidth}
+        \centering
+        \includegraphics[width=\textwidth, angle=90]{images/depth.png}
+        \caption{Figure 4: Depth}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.3\textwidth}
+        \centering
+        \includegraphics[width=\textwidth, angle=90]{images/cost.png}
+        \caption{Figure 5: Cost}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.3\textwidth}
+        \centering
+        \includegraphics[width=\textwidth, angle=90]{images/path.png}
+        \caption{Figure 6: Path}
+    \end{minipage}
+\end{figure}
+
+\end{document}
